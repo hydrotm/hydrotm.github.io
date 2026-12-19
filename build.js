@@ -1,5 +1,5 @@
 // Build HydroTM: inserează bibliotecile în index.html, construiește admin.js, generează date demo.
-// Utilizare: node build.js [--final]   (--final = fără date demo incluse în pagină)
+// Utilizare: node build.js [--final] [--harta]   (--final = fără date demo incluse în pagină; --harta = aplicația folosește harta offline proprie)
 const fs = require('fs'), path = require('path');
 const R = p => fs.readFileSync(path.join(__dirname, p), 'utf8');
 const FINAL = process.argv.includes('--final');
@@ -65,7 +65,17 @@ html = ins(html, '/*ML_JS*/', safe(R('node_modules/maplibre-gl/dist/maplibre-gl.
 html = ins(html, '/*SC_JS*/', safe(R('node_modules/supercluster/dist/supercluster.min.js')));
 html = ins(html, '/*VER*/', VER);
 html = ins(html, '<!--FALLBACK-->', FINAL ? '' : '<script type="application/json" id="fallback">' + safe(JSON.stringify(data)) + '</script>');
-fs.writeFileSync(path.join(out, 'index.html'), html);
+// harta offline (tools/harta/build.py → harta/): biblioteca pmtiles, stilul, datele hărții
+const HJ = path.join(__dirname, 'harta', 'harta.json');
+const HARTA = fs.existsSync(HJ) ? JSON.parse(fs.readFileSync(HJ, 'utf8')) : null;
+html = ins(html, '/*PM_JS*/', safe(R('node_modules/pmtiles/dist/pmtiles.js')));
+html = ins(html, '/*HARTA_STIL*/', safe(R('src/harta-stil.js')));
+html = ins(html, '/*HARTA*/null', JSON.stringify(HARTA));
+// --harta = aplicația folosește harta proprie; harta-test.html o folosește mereu (pagina de probă)
+const HARTA_IDX = process.argv.includes('--harta');
+fs.writeFileSync(path.join(out, 'index.html'), html.replace('/*HARTA_ON*/false', String(HARTA_IDX && !!HARTA)));
+fs.writeFileSync(path.join(out, 'harta-test.html'), html.replace('/*HARTA_ON*/false', String(!!HARTA)));
+if (HARTA) fs.cpSync(path.join(__dirname, 'harta'), path.join(out, 'harta'), { recursive: true });
 
 // ---------- admin.js ----------
 const admin = [
@@ -84,5 +94,5 @@ fs.copyFileSync(path.join(__dirname, 'src/manifest.webmanifest'), path.join(out,
 const ICONS = ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 for (const f of ICONS) fs.copyFileSync(path.join(__dirname, 'src/icons', f), path.join(out, f));
 
-for (const f of ['index.html', 'admin.js', 'heic.js', 'sw.js', 'manifest.webmanifest'].concat(ICONS, FINAL ? [] : ['hidranti.json']))
+for (const f of ['index.html', 'harta-test.html', 'admin.js', 'heic.js', 'sw.js', 'manifest.webmanifest'].concat(ICONS, FINAL ? [] : ['hidranti.json']))
   console.log(f.padEnd(22), (fs.statSync(path.join(out, f)).size / 1024).toFixed(0) + ' KB');

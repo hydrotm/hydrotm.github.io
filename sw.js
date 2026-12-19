@@ -2,7 +2,7 @@
 // Doar „carcasa” aplicației (index.html, manifestul, iconițele). Datele (hidranti.json, strazi.json)
 // și pozele le salvează pagina însăși în Cache Storage („hydrotm-date”, „hydrotm-poze”); aici nu se ating.
 // O versiune nouă (alt VER la build) se descarcă în fundal și intră la următoarea deschidere a aplicației.
-const VER = '202612191920';
+const VER = '202612192109';
 const APP = 'hydrotm-app-' + VER;
 const SHELL = ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 

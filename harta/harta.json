@@ -1,0 +1,23 @@
+{
+ "v": "20261206",
+ "f": "harta/timis-20261206.pmtiles",
+ "size": 15406009,
+ "fonts": [
+  "Noto Sans Regular",
+  "Noto Sans Medium",
+  "Noto Sans Italic"
+ ],
+ "ranges": [
+  "0-255",
+  "256-511",
+  "512-767",
+  "8192-8447"
+ ],
+ "bounds": [
+  20.22326,
+  45.1666,
+  22.58931,
+  46.21683
+ ],
+ "sursa": "romania-261206.osm.pbf"
+}

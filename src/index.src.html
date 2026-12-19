@@ -196,6 +196,7 @@ dt{color:var(--muted)}dd{margin:0;font-weight:600}
 <!--FALLBACK-->
 <script>/*ML_JS*/</script>
 <script>/*SC_JS*/</script>
+<script>/*PM_JS*/</script>
 <script>
 {
 const VER='/*VER*/';
@@ -254,14 +255,20 @@ const rasterPaint=()=>dq.matches
   :{'raster-brightness-min':0,'raster-brightness-max':1,'raster-saturation':0,'raster-contrast':0};
 const style=p=>({version:8,sources:{base:{type:'raster',tiles:p.u,tileSize:256,maxzoom:p.max,attribution:p.a}},
   layers:[{id:'bg',type:'background',paint:{'background-color':dq.matches?'#1a1d21':'#e9e6e1'}},{id:'base',type:'raster',source:'base',paint:rasterPaint()}]});
-const map=new maplibregl.Map({container:'map',style:style(PROV[0]),center:[21.2257,45.7537],zoom:12,minZoom:7,maxZoom:19,
+// harta offline proprie (tools/harta/build.py): HARTA_ON și HARTA se pun la build. Până se descarcă pe telefon, harta online de mai sus.
+const HARTA_ON=/*HARTA_ON*/false;
+const HARTA=/*HARTA*/null; // {v, f, size, fonts, ranges, bounds}
+let VEC=false; // se vede harta proprie
+const useOwn=HARTA_ON&&!!HARTA&&isSecureContext&&'caches' in self;
+const blank={version:8,sources:{},layers:[{id:'bg',type:'background',paint:{'background-color':dq.matches?'#1a1d21':'#e9e6e1'}}]};
+const map=new maplibregl.Map({container:'map',style:useOwn?blank:style(PROV[0]),center:[21.2257,45.7537],zoom:12,minZoom:7,maxZoom:19,
   maxBounds:BOUNDS,dragRotate:false,pitchWithRotate:false,touchPitch:false,attributionControl:{compact:true}});
 map.touchZoomRotate.disableRotation();map.keyboard.disableRotation();
 map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-right');
 let pi=0,tOk=0,tBad=0,MAPFAIL=false;
 map.on('data',e=>{if(e.sourceId==='base'&&e.tile&&e.dataType==='source')tOk++;});
 // la revenirea semnalului: reîncarcă bucățile de hartă care n-au venit
-addEventListener('online',()=>{if(!tBad&&!MAPFAIL)return;if(MAPFAIL){pi=0;tOk=0;}tBad=0;MAPFAIL=false;const src=map.getSource('base');src&&src.setTiles(PROV[pi].u);stampUpd();});
+addEventListener('online',()=>{if(VEC||(!tBad&&!MAPFAIL))return;if(MAPFAIL){pi=0;tOk=0;}tBad=0;MAPFAIL=false;const src=map.getSource('base');src&&src.setTiles(PROV[pi].u);stampUpd();});
 map.on('error',e=>{
   if(e.sourceId!=='base'&&e.error&&!String(e.error.message||'').match(/tile|Failed to fetch|NetworkError|load/i))errBox(e.error.message);
   if(e.sourceId!=='base'&&!(e.error&&String(e.error.message||'').includes('tile')))return;
@@ -272,6 +279,8 @@ map.on('error',e=>{
   }
 });
 dq.addEventListener&&dq.addEventListener('change',()=>{
+  if(VEC){map.setStyle(vecStyle(),{diff:false});return;}
+  if(!map.getLayer('base'))return;
   const p=rasterPaint();for(const k in p)map.setPaintProperty('base',k,p[k]);
   map.setPaintProperty('bg','background-color',dq.matches?'#1a1d21':'#e9e6e1');
 });
@@ -295,12 +304,13 @@ function setData(d){
   SHOWN=true;syncMarkers();stampUpd();
 }
 // OFF = ultima încercare de a lua datele de pe site n-a reușit (se văd datele salvate pe telefon)
-let SHOWN=false,OFF=false;
+let SHOWN=false,OFF=false,HPROG=null; // HPROG = procentul descărcării hărții offline (null = nu se descarcă)
 function stampUpd(){
   if(!SHOWN)return;
   const st=document.getElementById('stamp');
   st.innerHTML=`Date actualizate la: <b>${fmtDate(DATA.actualizat)}</b>`+(OFF&&!A.admin?' · <span class="off">offline</span>':'')+(DATA.demo?' · <span class="demo">date fictive (preview)</span>':'')+(A.admin?' · <b style="color:var(--red)">copie de lucru (admin)</b>':'')
-    +(MAPFAIL&&!OFF?' · <b style="color:var(--bad)">harta nu s-a putut încărca</b>':'');
+    +(MAPFAIL&&!OFF&&!VEC?' · <b style="color:var(--bad)">harta nu s-a putut încărca</b>':'')
+    +(HPROG!=null?` · hartă offline: ${HPROG}%`:'');
 }
 A.setData=setData;A.getData=()=>DATA;A.byId=id=>BYID.get(id);
 
@@ -670,6 +680,51 @@ function startAdmin(){
 }
 
 // ---------- pornire ----------
+// ---------- harta offline: fișierul hărții + fonturile, salvate pe telefon (cache „hydrotm-harta”) ----------
+/*HARTA_STIL*/
+const HC='hydrotm-harta';let hDl=false,HPROTO=null;
+const fontUrl=p=>'harta/fonts/'+p+'.pbf';
+// fonturile etichetelor: întâi din telefon, altfel de pe site (hfont://Noto%20Sans%20Regular/0-255)
+async function hFont(params){
+  const u=fontUrl(decodeURIComponent(params.url.slice(8)));
+  try{const r=await (await caches.open(HC)).match(u);if(r)return {data:await r.arrayBuffer()};}catch(e){}
+  const r=await fetch(u);if(!r.ok)throw new Error('font load '+r.status);return {data:await r.arrayBuffer()};
+}
+// citește bucăți din fișierul salvat (pmtiles), fără să-l încarce tot în memorie
+class BlobSrc{constructor(b,k){this.b=b;this.k=k;}getKey(){return this.k;}async getBytes(o,l){return {data:await this.b.slice(o,o+l).arrayBuffer()};}}
+const vecStyle=()=>hartaStil(dq.matches,'pmtiles://hydro-'+HARTA.v,'hfont://{fontstack}/{range}');
+function useVector(blob){
+  if(!HPROTO){HPROTO=new pmtiles.Protocol();maplibregl.addProtocol('pmtiles',HPROTO.tile);maplibregl.addProtocol('hfont',hFont);}
+  HPROTO.add(new pmtiles.PMTiles(new BlobSrc(blob,'hydro-'+HARTA.v)));
+  VEC=true;MAPFAIL=false;map.setStyle(vecStyle(),{diff:false});stampUpd();
+}
+async function hartaSaved(){
+  try{const r=await (await caches.open(HC)).match(HARTA.f);if(!r)return null;const b=await r.blob();return b.size===HARTA.size?b:null;}catch(e){return null;}
+}
+// descarcă harta o singură dată (în fundal, cu procentul lângă dată); versiunile vechi se șterg
+async function hartaDownload(){
+  if(!useOwn||VEC||hDl||navigator.onLine===false)return;hDl=true;
+  try{
+    const c=await caches.open(HC);
+    for(const f of HARTA.fonts)for(const r of HARTA.ranges){const u=fontUrl(f+'/'+r);
+      if(!await c.match(u)){const x=await fetch(u);if(!x.ok)throw new Error(x.status);await c.put(u,new Response(await x.arrayBuffer()));}}
+    const res=await fetch(HARTA.f,{cache:'no-store'});if(!res.ok||!res.body)throw new Error(res.status);
+    let got=0;HPROG=0;stampUpd();
+    const count=new TransformStream({transform(ch,ctl){got+=ch.byteLength;const p=Math.min(99,Math.floor(got*100/HARTA.size));if(p!==HPROG){HPROG=p;stampUpd();}ctl.enqueue(ch);}});
+    await c.put(HARTA.f,new Response(res.body.pipeThrough(count),{headers:{'Content-Type':'application/octet-stream'}}));
+    const b=await hartaSaved();if(!b){await c.delete(HARTA.f);throw new Error('hartă incompletă');}
+    for(const k of await c.keys())if(k.url.endsWith('.pmtiles')&&!k.url.endsWith(HARTA.f))await c.delete(k);
+    HPROG=null;useVector(b);
+  }catch(e){HPROG=null;stampUpd();}finally{hDl=false;}
+}
+(async()=>{
+  if(!useOwn)return;
+  const b=await hartaSaved();
+  if(b)useVector(b);
+  else map.setStyle(style(PROV[pi]),{diff:false}); // până se descarcă: harta online
+})();
+addEventListener('online',()=>{hartaDownload();});
+
 let PUB={config:{}};
 A.published=()=>PUB;
 // CUR = textul hidranti.json afișat acum; NET = datele afișate sunt cele de pe site (verificate în această sesiune)
@@ -713,6 +768,7 @@ const fresh=async()=>NET||await check();
     if(fb){apply(JSON.parse(fb.textContent));OFF=false;stampUpd();}
     else document.getElementById('stamp').innerHTML='<b style="color:var(--bad)">Nu s-au putut încărca datele hidranților.</b> Deschideți aplicația o dată cu semnal; după aceea merge și fără.';
   }
+  hartaDownload(); // după date, ca hidranții să aibă prioritate
   let adm=false;try{adm=sessionStorage.getItem('hydrotm-admin')==='1'}catch(e){}
   if(adm){if(NET||(!CUR&&document.getElementById('fallback')))startAdmin();else errBox('Fără semnal: administrarea se deschide doar cu semnal');}
 })().catch(e=>{document.getElementById('stamp').innerHTML='<b style="color:var(--bad)">'+esc(e.message)+'</b>';});
