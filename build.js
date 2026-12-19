@@ -77,5 +77,12 @@ const admin = [
 ].join('\n;\n');
 fs.writeFileSync(path.join(out, 'admin.js'), admin);
 fs.copyFileSync(path.join(__dirname, 'node_modules/heic2any/dist/heic2any.js'), path.join(out, 'heic.js'));
-for (const f of ['index.html', 'admin.js', 'heic.js'].concat(FINAL ? [] : ['hidranti.json']))
-  console.log(f.padEnd(14), (fs.statSync(path.join(out, f)).size / 1024).toFixed(0) + ' KB');
+
+// ---------- offline: service worker, manifest, iconițe ----------
+fs.writeFileSync(path.join(out, 'sw.js'), ins(R('src/sw.src.js'), '/*VER*/', VER));
+fs.copyFileSync(path.join(__dirname, 'src/manifest.webmanifest'), path.join(out, 'manifest.webmanifest'));
+const ICONS = ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
+for (const f of ICONS) fs.copyFileSync(path.join(__dirname, 'src/icons', f), path.join(out, f));
+
+for (const f of ['index.html', 'admin.js', 'heic.js', 'sw.js', 'manifest.webmanifest'].concat(ICONS, FINAL ? [] : ['hidranti.json']))
+  console.log(f.padEnd(22), (fs.statSync(path.join(out, f)).size / 1024).toFixed(0) + ' KB');

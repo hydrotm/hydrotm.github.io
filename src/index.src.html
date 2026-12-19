@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#b3161b">
 <title>HydroTM</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="HydroTM">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>/*ML_CSS*/</style>
 <style>
 :root{
@@ -45,6 +52,8 @@ html,body{margin:0;height:100%;overscroll-behavior:none;background:var(--bg);col
 .ri.l{background:var(--ink);color:var(--panel)}
 .stamp{pointer-events:auto;display:inline-block;margin-top:6px;font-size:13px;background:var(--panel);color:var(--muted);padding:4px 10px;border-radius:999px;box-shadow:var(--shadow)}
 .stamp b{color:var(--ink);font-weight:600}
+.stamp .off{color:#a15c00;font-weight:700}
+@media (prefers-color-scheme:dark){.stamp .off{color:#f2b705}}
 
 /* legenda */
 .legend{position:fixed;z-index:900;left:10px;bottom:calc(env(safe-area-inset-bottom) + 24px);background:var(--panel);border-radius:12px;box-shadow:var(--shadow);padding:8px 12px;font-size:13px;display:flex;gap:12px;flex-wrap:wrap;max-width:calc(100% - 20px)}
@@ -249,15 +258,17 @@ const map=new maplibregl.Map({container:'map',style:style(PROV[0]),center:[21.22
   maxBounds:BOUNDS,dragRotate:false,pitchWithRotate:false,touchPitch:false,attributionControl:{compact:true}});
 map.touchZoomRotate.disableRotation();map.keyboard.disableRotation();
 map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-right');
-let pi=0,tOk=0,tBad=0;
+let pi=0,tOk=0,tBad=0,MAPFAIL=false;
 map.on('data',e=>{if(e.sourceId==='base'&&e.tile&&e.dataType==='source')tOk++;});
+// la revenirea semnalului: reîncarcă bucățile de hartă care n-au venit
+addEventListener('online',()=>{if(!tBad&&!MAPFAIL)return;if(MAPFAIL){pi=0;tOk=0;}tBad=0;MAPFAIL=false;const src=map.getSource('base');src&&src.setTiles(PROV[pi].u);stampUpd();});
 map.on('error',e=>{
   if(e.sourceId!=='base'&&e.error&&!String(e.error.message||'').match(/tile|Failed to fetch|NetworkError|load/i))errBox(e.error.message);
   if(e.sourceId!=='base'&&!(e.error&&String(e.error.message||'').includes('tile')))return;
   tBad++;
   if(!tOk&&tBad>=4){
     if(pi<PROV.length-1){pi++;tBad=0;const src=map.getSource('base');src&&src.setTiles(PROV[pi].u);}
-    else if(!window._mapFail){window._mapFail=1;document.getElementById('stamp').insertAdjacentHTML('beforeend',' · <b style="color:var(--bad)">harta nu s-a putut încărca</b>');}
+    else if(!MAPFAIL){MAPFAIL=true;stampUpd();}
   }
 });
 dq.addEventListener&&dq.addEventListener('change',()=>{
@@ -281,17 +292,25 @@ function setData(d){
   SC.load(S.map(h=>({type:'Feature',properties:{id:h.id},geometry:{type:'Point',coordinates:[h.lng,h.lat]}})));
   for(const m of live.values())m.remove();live.clear();
   if(selected)selected=BYID.get(selected.id)||null;
-  syncMarkers();stampUpd();
+  SHOWN=true;syncMarkers();stampUpd();
 }
+// OFF = ultima încercare de a lua datele de pe site n-a reușit (se văd datele salvate pe telefon)
+let SHOWN=false,OFF=false;
 function stampUpd(){
+  if(!SHOWN)return;
   const st=document.getElementById('stamp');
-  st.innerHTML=`Date actualizate la: <b>${fmtDate(DATA.actualizat)}</b>`+(DATA.demo?' · <span class="demo">date fictive (preview)</span>':'')+(A.admin?' · <b style="color:var(--red)">copie de lucru (admin)</b>':'');
+  st.innerHTML=`Date actualizate la: <b>${fmtDate(DATA.actualizat)}</b>`+(OFF&&!A.admin?' · <span class="off">offline</span>':'')+(DATA.demo?' · <span class="demo">date fictive (preview)</span>':'')+(A.admin?' · <b style="color:var(--red)">copie de lucru (admin)</b>':'')
+    +(MAPFAIL&&!OFF?' · <b style="color:var(--bad)">harta nu s-a putut încărca</b>':'');
 }
 A.setData=setData;A.getData=()=>DATA;A.byId=id=>BYID.get(id);
-async function loadData(){
-  try{const r=await fetch('hidranti.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error(r.status);return await r.json();}
-  catch(e){const fb=document.getElementById('fallback');if(fb)return JSON.parse(fb.textContent);throw new Error('Nu s-au putut încărca datele hidranților');}
-}
+
+// ---------- offline: datele și pozele salvate pe telefon (Cache Storage) ----------
+// hydrotm-date: ultimul hidranti.json deschis cu succes (criptat, ca pe site) + strazi.json; hydrotm-poze: pozele (criptate)
+const HAS_CACHE=(()=>{try{return isSecureContext&&'caches' in self}catch(e){return false}})();
+const DC='hydrotm-date',PC='hydrotm-poze';
+async function dcGet(k){if(!HAS_CACHE)return null;try{const r=await (await caches.open(DC)).match(k);return r?await r.text():null}catch(e){return null}}
+async function dcPut(k,txt){if(!HAS_CACHE)return;try{await (await caches.open(DC)).put(k,new Response(txt,{headers:{'Content-Type':'application/json'}}))}catch(e){}}
+async function netText(u){const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw new Error(r.status);return await r.text();}
 
 // pinii și bulele sunt elemente HTML
 function pinEl(h){
@@ -404,7 +423,14 @@ let STR_IDX=[],STR_LOC=[],LOC_IDX=[];
 A.streets=()=>STR_IDX;A.streetLocs=()=>STR_LOC;A.locs=()=>LOC_IDX;
 async function loadStreets(d){
   let list=d.strazi||[],loc=null,locPts=null;
-  try{const r=await fetch('strazi.json',{cache:'no-cache'});if(r.ok){const j=await r.json();if(j&&j.s&&j.s.length){list=j.s;loc=j.localitati;locPts=j.loc||null;}}}catch(e){}
+  // indexul de străzi: întâi cel salvat pe telefon; cel de pe site îl înlocuiește pentru deschiderea următoare
+  const okS=t=>{try{const j=JSON.parse(t);return j&&j.s&&j.s.length?j:null}catch(e){return null}};
+  const net=fetch('strazi.json',{cache:'no-cache'}).then(r=>r.ok?r.text():null).catch(()=>null);
+  const saved=await dcGet('strazi.json');
+  let j=saved&&okS(saved);
+  if(j)net.then(t=>{if(t&&t!==saved&&okS(t))dcPut('strazi.json',t);});
+  else{const t=await net;j=t&&okS(t);if(j)dcPut('strazi.json',t);}
+  if(j){list=j.s;loc=j.localitati;locPts=j.loc||null;}
   STR_IDX=list.map(([n,l,lat,lng],i)=>({i,n,l,lat,lng,k:norm(n+' '+l),kn:norm(n)}));
   STR_LOC=loc||[...new Set(STR_IDX.map(s=>s.l))];
   // localitățile (cu punctul din OSM); fără listă în strazi.json: centrul străzilor fiecărei localități
@@ -574,10 +600,34 @@ async function phUrl(n){
   const loc=A.photoLocal&&A.photoLocal(n);if(loc)return loc;
   const k=(DATA.fk||{})[n]||'',ck=n+'|'+k;
   if(PHC.has(ck))return PHC.get(ck);
-  const r=await fetch('poze/'+encodeURIComponent(n));if(!r.ok)throw new Error(r.status);
-  let b=new Uint8Array(await r.arrayBuffer());
-  if(isEncPh(b)){if(!k)throw new Error('fără cheie');b=await aesDec(B64.d(k),b.subarray(4,16),b.subarray(16));}
+  let b=await phCached(n,k),fromCache=!!b;
+  if(!b){const r=await fetch('poze/'+encodeURIComponent(n));if(!r.ok)throw new Error(r.status);
+    const ab=await r.arrayBuffer();b=new Uint8Array(ab);phPut(n,k,ab);}
+  if(isEncPh(b)){if(!k)throw new Error('fără cheie');
+    try{b=await aesDec(B64.d(k),b.subarray(4,16),b.subarray(16));}
+    catch(e){if(fromCache){phDrop(n,k);}throw e;}}
   const u=URL.createObjectURL(new Blob([b],{type:'image/jpeg'}));PHC.set(ck,u);return u;
+}
+// poze salvate pe telefon: cheia include începutul cheii de criptare, ca o poză înlocuită să se ia din nou
+const phKey=(n,k)=>'poze/'+encodeURIComponent(n)+(k?'?k='+encodeURIComponent(k.slice(0,12)):'');
+async function phCached(n,k){if(!HAS_CACHE)return null;try{const r=await (await caches.open(PC)).match(phKey(n,k));return r?new Uint8Array(await r.arrayBuffer()):null}catch(e){return null}}
+async function phPut(n,k,ab){if(!HAS_CACHE)return;try{await (await caches.open(PC)).put(phKey(n,k),new Response(ab))}catch(e){}}
+async function phDrop(n,k){if(!HAS_CACHE)return;try{await (await caches.open(PC)).delete(phKey(n,k))}catch(e){}}
+// descarcă în fundal toate pozele publicate care lipsesc de pe telefon; le șterge pe cele care nu mai sunt în date
+let phRun=false;
+async function prefetchPhotos(d){
+  if(!HAS_CACHE||phRun||!d||d.demo)return;phRun=true;
+  try{
+    const fk=d.fk||{},names=new Set();
+    for(const s of d.surse||[])for(const p of s.poze||[])names.add(p);
+    const want=new Map([...names].map(n=>[new URL(phKey(n,fk[n]||''),location.href).href,n]));
+    const c=await caches.open(PC),have=await c.keys(),got=new Set();
+    for(const r of have){if(want.has(r.url))got.add(r.url);else await c.delete(r);}
+    const todo=[...want].filter(([u])=>!got.has(u));let i=0;
+    const work=async()=>{while(i<todo.length&&navigator.onLine!==false){const [u,n]=todo[i++];
+      try{const r=await fetch('poze/'+encodeURIComponent(n));if(r.ok)await c.put(u,new Response(await r.arrayBuffer()));}catch(e){}}};
+    await Promise.all([work(),work(),work()]);
+  }catch(e){}finally{phRun=false;}
 }
 A.fillPhotos=root=>root.querySelectorAll('img[data-ph]:not([src])').forEach(img=>
   phUrl(img.dataset.ph).then(u=>{img.src=u;}).catch(()=>{const p=img.parentNode;if(p&&p.classList.contains('photo'))p.textContent='Poza nu e disponibilă';else img.alt='indisponibilă';}));
@@ -598,12 +648,15 @@ pinIn.addEventListener('input',()=>{
   const v=pinIn.value;
   if(pinMode==='enter'){
     if(Date.now()<pinLockUntil){pinErr('Prea multe încercări. Așteaptă puțin.');return;}
-    if(pinOk(pinHash(v))){pinFails=0;pinBox.hidden=true;startAdmin();}
+    if(pinOk(pinHash(v))){pinFails=0;pinMsg.textContent='Se verifică datele de pe site…';
+      // adminul pornește doar de la datele de pe site (nu de la cele salvate pe telefon), ca o publicare să nu le înlocuiască pe cele mai noi
+      fresh().then(f=>{if(f){pinMsg.textContent='';pinBox.hidden=true;startAdmin();}else pinErr('Fără semnal. Administrarea se deschide doar cu semnal.');});}
     else{pinFails++;if(pinFails>=5){pinLockUntil=Date.now()+30000;pinFails=0;pinErr('PIN greșit. Încearcă din nou peste 30 de secunde.');}else pinErr('PIN greșit.');}
   }else if(pinMode==='set1'){pinFirst=v;pinMode='set2';pinIn.value='';pinMsg.textContent='';pinTxt.textContent='Introdu din nou același PIN, pentru confirmare.';}
   else{
     if(v!==pinFirst){pinMode='set1';pinErr('PIN-urile nu coincid. Alege din nou.');pinTxt.textContent='Alege un PIN din 4 cifre.';return;}
-    LS.set('hydrotm-pin-local',pinHash(v));LS.set('hydrotm-pin-pending',pinHash(v));pinBox.hidden=true;startAdmin();
+    LS.set('hydrotm-pin-local',pinHash(v));LS.set('hydrotm-pin-pending',pinHash(v));
+    fresh().then(f=>{if(f){pinBox.hidden=true;startAdmin();}else{pinMode='enter';pinTxt.textContent='PIN-ul a fost ales. Introdu-l din nou când ai semnal.';pinErr('Fără semnal. Administrarea se deschide doar cu semnal.');}});
   }
 });
 document.getElementById('pinNo').onclick=()=>{pinBox.hidden=true;};
@@ -619,14 +672,65 @@ function startAdmin(){
 // ---------- pornire ----------
 let PUB={config:{}};
 A.published=()=>PUB;
-loadData().then(async raw=>{
-  const d=await openData(raw);
-  PUB=d;A.streetsReady=loadStreets(d);
-  setData(JSON.parse(JSON.stringify(d)));
+// CUR = textul hidranti.json afișat acum; NET = datele afișate sunt cele de pe site (verificate în această sesiune)
+let CUR=null,NET=false,lastCheck=0,checking=null;
+function apply(d){
+  PUB=d;if(!A.streetsReady)A.streetsReady=loadStreets(d);
+  if(!A.admin)setData(JSON.parse(JSON.stringify(d)));
   document.getElementById('infoDemo').hidden=!d.demo;
+  prefetchPhotos(d);
+}
+// deschide fără să ceară codul (date necriptate sau cheie deja știută); altfel null
+async function openSilent(raw){
+  if(!raw||raw.format!=='hydrotm-enc')return raw;
+  const k=KEYS.get(raw.kdf.salt);if(!k)return null;
+  try{A.crypt.env={salt:raw.kdf.salt,iter:raw.kdf.iter};return await decEnv(raw,B64.d(k.k));}catch(e){return null;}
+}
+// ia hidranti.json de pe site; dacă diferă de ce se vede, îl deschide, îl afișează și îl salvează pe telefon
+function check(){
+  if(checking)return checking;
+  checking=(async()=>{
+    lastCheck=Date.now();
+    try{
+      const txt=await netText('hidranti.json?t='+Date.now());
+      if(txt!==CUR){const d=await openData(JSON.parse(txt));CUR=txt;apply(d);dcPut('hidranti.json',txt);}
+      NET=true;OFF=false;
+    }catch(e){OFF=true;}
+    stampUpd();
+    return NET;
+  })().finally(()=>{checking=null;});
+  return checking;
+}
+const fresh=async()=>NET||await check();
+(async()=>{
+  // 1) datele salvate pe telefon, imediat (și fără semnal)
+  const saved=await dcGet('hidranti.json');
+  if(saved){try{const d=await openSilent(JSON.parse(saved));if(d){CUR=saved;apply(d);}}catch(e){}}
+  // 2) datele de pe site
+  await check();
+  if(!CUR){
+    const fb=document.getElementById('fallback');
+    if(fb){apply(JSON.parse(fb.textContent));OFF=false;stampUpd();}
+    else document.getElementById('stamp').innerHTML='<b style="color:var(--bad)">Nu s-au putut încărca datele hidranților.</b> Deschideți aplicația o dată cu semnal; după aceea merge și fără.';
+  }
   let adm=false;try{adm=sessionStorage.getItem('hydrotm-admin')==='1'}catch(e){}
-  if(adm)startAdmin();
-}).catch(e=>{document.getElementById('stamp').innerHTML='<b style="color:var(--bad)">'+esc(e.message)+'</b>';});
+  if(adm){if(NET||(!CUR&&document.getElementById('fallback')))startAdmin();else errBox('Fără semnal: administrarea se deschide doar cu semnal');}
+})().catch(e=>{document.getElementById('stamp').innerHTML='<b style="color:var(--bad)">'+esc(e.message)+'</b>';});
+// verificare din nou: la revenirea semnalului și când aplicația revine pe ecran (cel mult o dată la 10 minute)
+addEventListener('online',()=>{if(!A.admin)check();});
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState!=='visible')return;
+  if(A.swReg)A.swReg.update().catch(()=>{});
+  if(!A.admin&&Date.now()-lastCheck>10*60e3)check();
+});
+
+// ---------- aplicație instalabilă, deschidere fără semnal (service worker) ----------
+if('serviceWorker' in navigator&&isSecureContext){
+  addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').then(r=>{A.swReg=r;}).catch(()=>{});});
+  // cere ca datele salvate să nu fie șterse automat de browser când se umple memoria (Firefox ar întreba utilizatorul, deci nu acolo)
+  if(navigator.storage&&navigator.storage.persist&&!/Firefox\//.test(navigator.userAgent))
+    navigator.storage.persisted().then(p=>p||navigator.storage.persist()).catch(()=>{});
+}
 
 // ---------- mesaj de informare (o singură dată) ----------
 const info=document.getElementById('info');
